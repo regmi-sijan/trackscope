@@ -1,5 +1,7 @@
 # TrackScope
 
+[![CI status on main](https://github.com/regmi-sijan/trackscope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/regmi-sijan/trackscope/actions/workflows/ci.yml?query=branch%3Amain)
+
 A 3D viewer for Geant4 geometry and particle tracks, used the way a protein viewer is used with a PDB file. It does not need Geant4.
 
 **To use it:** open `trackscope.html` in Chrome, Edge or Firefox. It works offline, and your files never leave your computer. Press "Open files" or drag files onto the window.
