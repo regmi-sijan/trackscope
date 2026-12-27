@@ -28,6 +28,8 @@ A 3D viewer for Geant4 geometry and particle tracks, used the way a protein view
 
 TrackScope looks at what is in a file, not only at its name. Files packed as `.gz` or `.zip` open without unpacking.
 
+To open a detector from GitHub, choose **Code > Download ZIP** there and drag the `.zip` onto the window. Links do not work, because TrackScope never goes online. Files it does not need, such as `README.md`, are ignored. If the repository holds several detectors that share file names, they are kept apart and a "Detector" list lets you choose one.
+
 "Save scene" stores geometry, tracks and particle source in one `trackscope-scene.json` file, together with the camera, colours, cut, event and hidden items. You can reopen it or send it to someone, and it opens the way you saved it.
 
 ## Units and several files

@@ -11,7 +11,7 @@ import { materialInfo, nistDensity, UNITS } from './units.js';
 import { missingPositions } from './check.js';
 import { makeEncoder } from './video.js';
 import { sceneTracks, sceneTable } from './scene.js';
-import { unpack, toText } from './files.js';
+import { unpack, toText, detectorsIn } from './files.js';
 import demoCsv from '../samples/plates_steps.csv';
 import demoCC from '../samples/PlatesDetector.cc';
 import demoHH from '../samples/PlatesDetector.hh';
@@ -214,22 +214,25 @@ const CPP = /\.(cc|cpp|cxx|c|c\+\+|cu|hh|hpp|hxx|h|h\+\+|icc|ihh|ixx|inl|inc|ipp
 function kind(n, s, fromFolder) { // in a folder, a name such as notes.txt says nothing, so only the contents count
   const top = s.slice(0, 20000); if (/^\s*\{/.test(top) && /"trackscope-scene"/.test(top)) return 'scene';
   if (/\.gdml$/i.test(n) || /<gdml[\s>]/.test(top)) return 'gdml'; if (CPP.test(n) && !T.isEventFile(s)) return 'cpp'; if (T.isEventFile(s) || /\.(hepmc\d?|hepevt|lhe)$/i.test(n)) return 'events';
-  if (/G4Track Information:|^(\w+ > )?\s*Step#\s+X/m.test(s)) return 'log'; if (/#include\s*[<"]/.test(top) && /\bG4[A-Z]/.test(s)) return 'cpp'; if (/\.mac$/i.test(n) || /^\/(gun|gps|run|vis|control|tracking|process|testem|geometry)\/\S+/m.test(top)) return 'mac';
+  if (/G4Track Information:|^(\w+ > )?\s*Step#\s+X/m.test(s)) return 'log'; if (/#include\s*[<"]/.test(top) && /\bG4[A-Z]/.test(s)) return 'cpp'; if (/\.mac$/i.test(n) || !(fromFolder && /\.(out|log)$/i.test(n)) && /^\/(gun|gps|run|vis|control|tracking|process|testem|geometry)\/\S+/m.test(top)) return 'mac';
   if (/\.xml$/i.test(n)) return 'gdml'; if (/\.(csv|tsv)$/i.test(n) || (!fromFolder && /\.(dat|txt|asc|ascii|data|tab)$/i.test(n)) || /^#class tools::wcsv/.test(s)) return 'csv'; if (/\.(log|out)$/i.test(n)) return fromFolder ? null : 'log'; return isTable(top) ? 'csv' : null;
 }
 // Several lines that split into the same number of values, most of them numbers
 function isTable(s) { const l = s.split('\n').slice(0, -1).filter(q => q.trim() && q[0] !== '#').slice(-20); return l.length > 1 && [',', '\t', ';', /\s+/].some(sep => { const c = l.map(q => q.trim().split(sep)); return c[0].length > 2 && c.every(q => q.length === c[0].length) && c.slice(1).every(q => q.filter(v => v.trim() !== '' && !Number.isNaN(Number(v))).length > q.length / 2); }); }
-async function load(files, demo) { // files: [{name, text()} or {name, buf()}]
-  const err = [], G = {}, C = {}, tabs = [], notes = [], idle = []; let mac = null, scn = null; busy('Reading files'); await tick();
+async function load(files, demo, detector) { // files: [{name, text()} or a File]; detector: which one, if a folder holds several
+  const err = [], G = {}, C = {}, tabs = [], notes = [], idle = [], sources = []; let mac = null, scn = null, choice = null; busy('Reading files'); await tick();
   try {
+    if (!demo) { files = await openZips(files); choice = await chooseDetector(files, detector); if (files.cut && !choice) notes.push(`This folder is very large. Only the first ${MOST.toLocaleString()} files were looked at.`); if (choice) files = files.filter(f => !f.fromFolder || choice.use.has(f.path)); }
+    if (detector !== undefined) { S.trk = null; S.src = null; S.table = null; S.tables = []; drawTracks(); drawSource(); } // tracks of the detector shown before do not belong here
     const unknown = [];
     for (const f of files) { let parts = []; try { parts = f.arrayBuffer ? await unpack(f.name, await f.arrayBuffer()) : [{ name: f.name, text: await f.text() }]; } catch (e) { err.push(`${f.name}: ${e.name === 'NotReadableError' || e.name === 'NotFoundError' ? 'this file could not be opened.' : e.message}`); }
       for (const p of parts) { const name = p.name; try {
-        if (p.cut) notes.push(`${f.name} is cut off. Only the part that could be unpacked is read.`); const b = p.bytes; if (b && b[0] === 0x72 && b[1] === 0x6f && b[2] === 0x6f && b[3] === 0x74 || /\.root$/i.test(name)) { const ts = await T.readROOT(b.byteOffset || b.byteLength !== b.buffer.byteLength ? b.slice().buffer : b.buffer, { progress: (a, z) => busy(`Reading ${name}: ${Math.round(100 * a / z)}%`) }); for (const t of ts) tabs.push({ ...t, file: name }); continue; }
+        if (p.cut || f.cut) notes.push(`${f.name} is cut off. Only the part that could be unpacked is read.`); const b = p.bytes; if (b && b[0] === 0x72 && b[1] === 0x6f && b[2] === 0x6f && b[3] === 0x74 || /\.root$/i.test(name)) { const ts = await T.readROOT(b.byteOffset || b.byteLength !== b.buffer.byteLength ? b.slice().buffer : b.buffer, { progress: (a, z) => busy(`Reading ${name}: ${Math.round(100 * a / z)}%`) }); for (const t of ts) tabs.push({ ...t, file: name }); continue; }
         if (b && !b.length) throw new Error('this file is empty.'); const s = p.text ?? toText(b), k = kind(name, s, f.fromFolder);
-        if (k === 'gdml') G[name] = s; else if (k === 'cpp') C[name] = s; else if (k === 'mac') { try { mac = { name, ...T.parseMacro(s) }; } catch (e) { if (files.length === 1 || !/no \/gun or \/gps/.test(e.message)) throw e; } } else if (k === 'scene') scn = JSON.parse(s); else if (k) { const t = k === 'csv' ? T.parseCSV(s, name) : k === 'log' ? T.parseVerbose(s) : T.parseEvents(s); tabs.push({ ...t, file: name }); } else unknown.push([name, s, f.fromFolder]);
+        if (k === 'gdml') G[name] = s; else if (k === 'cpp') C[name] = s; else if (k === 'mac') { try { mac = { name, ...T.parseMacro(s) }; sources.push(name); } catch (e) { if (files.length === 1 || !/no \/gun or \/gps/.test(e.message)) throw e; } } else if (k === 'scene') scn = JSON.parse(s); else if (k) { const t = k === 'csv' ? T.parseCSV(s, name) : k === 'log' ? T.parseVerbose(s) : T.parseEvents(s); tabs.push({ ...t, file: name }); } else unknown.push([name, s, f.fromFolder]);
       } catch (e) { if (f.fromFolder && e.constructor === Error && !/damaged|cut off|memory/.test(e.message)) idle.push(name); else err.push(`${name}: ${e instanceof RangeError || /allocation|memory/i.test(e.message) ? 'this file is too large for the memory of this browser.' : e instanceof TypeError || e instanceof SyntaxError ? 'this file could not be read. It may be damaged.' : e.message}`); if (e instanceof TypeError || e instanceof RangeError) console.error(e); } } }
     for (const [name, s, inFolder] of unknown) if (Object.values(C).some(q => q.includes(name))) C[name] = s; else if (inFolder) idle.push(name); else err.push(`${name}: this file type is not one TrackScope reads.`); // C++ can include files of any name
+    if (sources.length > 1) notes.push(`${mac.name} gives the particle source. ${sources.slice(0, -1).slice(0, 4).join(', ')}${sources.length > 5 ? ` and ${sources.length - 5} more` : ''} ${sources.length === 2 ? 'has one too and is' : 'have one too and are'} not used. Open a macro on its own to use it instead.`);
     if (idle.length) notes.push(`${idle.length} ${idle.length === 1 ? 'file' : 'files'} in this folder ${idle.length === 1 ? 'has' : 'have'} nothing in ${idle.length === 1 ? 'it' : 'them'} that TrackScope shows: ${idle.slice(0, 4).join(', ')}${idle.length > 4 ? ` and ${idle.length - 4} more` : ''}.`);
     if (scn) { if (scn.geometry?.kind === 'gdml') Object.assign(G, scn.geometry.files); if (scn.geometry?.kind === 'cpp') Object.assign(C, scn.geometry.files); if (scn.tracks) tabs.push(sceneTable(scn)); if (Array.isArray(scn.source?.sources)) mac ||= scn.source; }
     if (S.demo && !demo && (Object.keys(G).length || Object.keys(C).length || tabs.length || mac)) { S.geo = null; S.trk = null; S.src = null; S.table = null; S.tables = []; S.geoText = null; clear(geoRoot); drawTracks(); volumeList(); drawSource(); }
@@ -238,7 +241,7 @@ async function load(files, demo) { // files: [{name, text()} or {name, buf()}]
       else if (g.length) { const main = g.find(n => /<structure/.test(G[n]) && !g.some(m => m !== n && G[m].includes(n))) || g.find(n => /<structure/.test(G[n])) || g[0], spare = g.filter(n => n !== main && /<structure/.test(G[n]) && !g.some(m => m !== n && G[m].includes(n))); if (spare.length) notes.push(`${main} is drawn. ${spare.slice(0, 3).join(', ')} ${spare.length === 1 ? 'is another geometry and is' : 'are other geometries and are'} not used.`); busy(`Building ${main}`); await tick(); r = parseGDML(G[main], { files: G }); src = `GDML file ${main}`; S.geoText = { kind: 'gdml', files: G }; }
       if (r) { setGeometry(r.root, { src, warnings: r.warnings, na: r.na }); newGeo = true; } } catch (e) { err.push(`Geometry: ${e.message}`); }
     if (mac) S.src = mac; if (tabs.length) { S.tables = T.mergeTables(tabs); let bi = 0, bs = -1; S.tables.forEach((t, i) => { const q = T.guessMap(t).score; if (q > bs) { bs = q; bi = i; } }); await useTable(bi, err); }
-    S.demo = !!demo; S.err = [...err, ...notes]; const first = !S.R || newGeo || tabs.length; if (first) fit(V3(-1.25, 0.6, -0.8), V3(0, 1, 0), true); if (scn?.view) applyView(scn.view); drawSource(); fileList();
+    S.demo = !!demo; if (choice || newGeo) S.choice = choice; S.err = [...err, ...notes]; const first = !S.R || newGeo || tabs.length; if (first) fit(V3(-1.25, 0.6, -0.8), V3(0, 1, 0), true); if (scn?.view) applyView(scn.view); drawSource(); fileList();
   } finally { busy(''); redraw(); }
 }
 // The tracks of the open table. A saved scene brings its own data check, which holds until the columns or units are changed.
@@ -249,6 +252,7 @@ function fileList() {
   const again = (open = true) => { S.err = []; S.map.changed = true; try { S.needMap = !['x1', 'y1', 'z1'].every(q => S.map.map[q]); if (!S.needMap) { setTracks(readTracks()); if (!S.geo) fit(null, null, true); } } catch (e) { S.err.push(e.message); } fileList(); if (open) $('col-event')?.closest('details').setAttribute('open', ''); };
   const o = $('files'), k = []; o.replaceChildren(); const file = (a, b) => k.push(el('div', { className: 'file' }, el('b', { textContent: a }), el('span', { textContent: b }))), note = s => k.push(el('p', { className: 'note', textContent: s })), notes = (a, t) => { if (a.length <= 2) a.forEach(note); else { note(a[0]); k.push(el('details', {}, el('summary', { textContent: `${a.length - 1} more notes on the ${t}` }), ...a.slice(1).map(s => el('p', { textContent: s })))); } };
   if (S.demo) k.push(el('p', { textContent: 'Sample: 150 photons of 662 keV, fired at 10 mm of lead, copper and aluminium. Simulated with Geant4.' })); (S.err || []).forEach(note);
+  if (S.choice) { const { dirs, dir, files, cut } = S.choice, s = el('select', { id: 'det' }, ...dirs.map(d => el('option', { value: d, textContent: d || 'main folder', selected: d === dir }))); s.onchange = () => load(files, false, s.value); k.push(el('div', { className: 'row' }, el('label', { htmlFor: 'det', textContent: 'Detector' }), s)); note(`These files hold ${dirs.length} detectors that share file names. Only the files of the one chosen here are used.${cut ? ' There may be more, because the folder is very large.' : ''}`); }
   if (S.geo) { file(S.geo.info.src, `${S.geo.count.toLocaleString()} placed volumes`); notes(S.geo.info.warnings, 'geometry'); }
   if (S.table) { const t = S.trk; file(S.demo ? 'plates_steps.csv' : S.table.file, t ? `${t.joinable ? t.tracks.toLocaleString() : 'NA'} tracks, ${t.n.toLocaleString()} steps, ${t.events.length ? t.events.filter(e => e !== NA).length.toLocaleString() : t.oneEvent ? 1 : 'NA'} events` : `${S.table.n.toLocaleString()} rows`);
     if (S.needMap) note('The position columns were not recognised. Choose them below.'); if (t) { notes([...t.notes, ...fitCheck()], 'tracks'); if (t.n > 400000 && t.events.length > 1) k.push(el('p', { textContent: 'This is a large file, so it opens on one event. Choose All events to see everything.' })); }
@@ -269,11 +273,26 @@ function fitCheck() { if (!S.geo || !S.trk) return []; const t = S.trk, b = S.ge
 $('open').onclick = () => $('pick').click(); $('pick').onchange = e => { load([...e.target.files]); e.target.value = ''; };
 const demo = () => { S.geo = S.trk = S.src = null; S.table = null; return load([['PlatesDetector.cc', demoCC], ['PlatesDetector.hh', demoHH], ['plates_steps.csv', demoCsv]].map(([name, s]) => ({ name, text: async () => s })), true); }; $('demo').onclick = demo;
 let dn = 0; addEventListener('dragenter', e => { e.preventDefault(); dn++; $('drop').hidden = false; }); addEventListener('dragover', e => e.preventDefault()); addEventListener('dragleave', () => { if (--dn <= 0) { dn = 0; $('drop').hidden = true; } }); addEventListener('drop', e => { e.preventDefault(); dn = 0; $('drop').hidden = true; dropped(e.dataTransfer).then(f => { if (f.length) load(f); }); });
+// A .zip with several files, such as the one GitHub makes of a repository, is treated like a folder
+async function openZips(files) {
+  const out = []; out.cut = files.cut; for (const f of files) {
+    if (!f.arrayBuffer || !/\.zip$/i.test(f.name)) { out.push(f); continue; } let parts; try { parts = await unpack(f.name, await f.arrayBuffer()); } catch { out.push(f); continue; } // the reader below says what is wrong
+    const top = parts.length && parts.every(p => p.path?.includes('/') && p.path.split('/')[0] === parts[0].path.split('/')[0]) ? parts[0].path.indexOf('/') + 1 : 0; for (const p of parts) p.path = (p.path || p.name).slice(top);
+    const use = parts.filter(p => (READS.test(p.name) || CPP.test(p.name)) && !p.path.split('/').slice(0, -1).some(d => SKIP.test(d))); if (parts.length < 2 || !use.length) { out.push(f); continue; }
+    for (const p of use) out.push({ name: p.name, path: p.path, fromFolder: true, cut: p.cut, arrayBuffer: async () => p.bytes.slice().buffer });
+  } if (out.some(f => f.fromFolder)) { const cut = out.cut; out.sort((a, b) => (a.path || '').localeCompare(b.path || '', 'en', { numeric: true })); out.cut = cut; } return out; // the same order, whichever way the folder arrives
+}
+// If a folder holds several detectors, one of them is opened: the one asked for, or the first that has something in its world.
+async function chooseDetector(files, want) {
+  const code = []; for (const f of files) if (f.fromFolder && f.arrayBuffer && (CPP.test(f.name) || /\.(gdml|xml)$/i.test(f.name))) try { code.push({ path: f.path, text: toText(new Uint8Array(await f.arrayBuffer())) }); } catch { /* reported when it is opened */ }
+  const d = detectorsIn(code); if (!d) return null; const paths = files.filter(f => f.fromFolder).map(f => f.path), pick = dir => ({ ...d, dir, files, use: d.filesOf(dir, paths), cut: files.cut }); if (d.dirs.includes(want)) return pick(want);
+  for (const [i, dir] of d.dirs.entries()) { busy(`Looking for a detector: ${i + 1} of ${d.dirs.length}`); await tick(); const c = pick(dir), src = code.filter(q => c.use.has(q.path) && CPP.test(q.path)); if (!src.length) return c; try { if (parseG4Cpp(Object.fromEntries(src.map(q => [q.path.split('/').pop(), q.text]))).root.lv.children.length) return c; } catch { /* try the next one */ } } return pick(d.dirs[0]);
+}
 // A dropped folder is searched for files that TrackScope reads
-const READS = /\.(gdml|xml|root|csv|tsv|hepmc\d?|hepevt|lhe|mac|json|txt|dat|log|out)(\.gz)?$/i, SKIP = /^(\.|node_modules$|build|cmake-|CMakeFiles$|__)/;
+const MOST = 3000, READS = /\.(gdml|xml|root|csv|tsv|hepmc\d?|hepevt|lhe|mac|json|txt|dat|log|out)(\.gz)?$/i, SKIP = /^(\.|node_modules$|build|cmake-|CMakeFiles$|__)/;
 async function dropped(d) {
   const items = [...(d.items || [])].map(i => i.webkitGetAsEntry?.()).filter(Boolean), out = []; if (!items.some(i => i.isDirectory)) return [...d.files];
-  const open = async (e, inside) => { if (out.length >= 500) return; if (e.isFile) { if (!inside || READS.test(e.name) || CPP.test(e.name)) { const f = await new Promise((y, n) => e.file(y, n)); f.fromFolder = inside; out.push(f); } return; } if (inside && SKIP.test(e.name)) return; const r = e.createReader(); for (;;) { const l = await new Promise((y, n) => r.readEntries(y, n)); if (!l.length) break; for (const q of l) await open(q, true); } };
+  const open = async (e, inside, at = '') => { if (out.length >= MOST) { out.cut = true; return; } if (e.isFile) { if (!inside || READS.test(e.name) || CPP.test(e.name)) { const f = await new Promise((y, n) => e.file(y, n)); f.fromFolder = inside; f.path = at + e.name; out.push(f); } return; } if (inside && SKIP.test(e.name)) return; const r = e.createReader(); for (;;) { const l = await new Promise((y, n) => r.readEntries(y, n)); if (!l.length) break; for (const q of l) await open(q, true, inside ? `${at}${e.name}/` : ''); } };
   for (const i of items) try { await open(i, false); } catch { /* a file that cannot be opened does not stop the others */ } if (!out.length) flash('This folder has no files that TrackScope reads.'); return out;
 }
 

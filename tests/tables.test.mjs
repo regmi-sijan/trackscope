@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import * as T from '../src/tracks.js';
-import { unpack, toText } from '../src/files.js';
+import { unpack, toText, detectorsIn } from '../src/files.js';
 
 const table = text => T.parseCSV(text, 'run.csv'), load = text => { const t = table(text); return T.toTracks(t, T.guessMap(t)); };
 const near = (a, b) => assert.ok(Math.abs(a - b) <= 1e-5 * (1 + Math.abs(b)), `${a} should be ${b}`), at = (o, k = 0) => [o.x1[k], o.y1[k], o.z1[k]];
@@ -54,3 +54,12 @@ test('.gz that is cut off keeps what is there and says so', async () => { const 
 test('.zip with several files', async () => { const r = await unpack('run.zip', bytes(zip([['a/run.csv', S, 8], ['b.mac', '/run/beamOn 1\n', 0], ['__MACOSX/._run.csv', 'x', 0]]))); assert.deepEqual(r.map(f => [f.name, toText(f.bytes)]), [['run.csv', S], ['b.mac', '/run/beamOn 1\n']]); });
 test('other kinds of compression are named', async () => { await assert.rejects(unpack('a.csv.xz', new Uint8Array([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0]).buffer), /Unpack the file first/); await assert.rejects(unpack('a.tar.gz', bytes(zlib.gzipSync('x'))), /packed folder/); });
 test('text encodings', () => { const w = 'x (\u00b5m)\r\nä'; for (const b of [Buffer.from(w), Buffer.from('\ufeff' + w), Buffer.from('\ufeff' + w, 'utf16le'), Buffer.from('\ufeff' + w, 'utf16le').swap16(), Buffer.from(w, 'latin1')]) assert.equal(toText(new Uint8Array(b)).replace('\ufeff', ''), 'x (\u00b5m)\nä'); assert.throws(() => toText(new Uint8Array([1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10])), /binary/); });
+
+// ---------- a repository with several detectors ----------
+const det = (n, cls = 'DetectorConstruction') => `#include "${cls}.hh"\nG4VPhysicalVolume* ${cls}::Construct() { return ${n}; }\n`, code = o => Object.entries(o).map(([path, text]) => ({ path, text }));
+test('programs that share file names are kept apart, and common files go to both', () => {
+  const o = { 'B1/src/DetectorConstruction.cc': det(1), 'B1/include/DetectorConstruction.hh': 'one', 'B2/src/DetectorConstruction.cc': det(2), 'B2/include/DetectorConstruction.hh': 'two', 'common/include/Size.hh': 'x', 'B2/run.mac': '' }, d = detectorsIn(code(o));
+  assert.deepEqual(d.dirs, ['B1', 'B2']); assert.deepEqual([...d.filesOf('B1', Object.keys(o))].sort(), ['B1/include/DetectorConstruction.hh', 'B1/src/DetectorConstruction.cc', 'common/include/Size.hh']); assert.ok(d.filesOf('B2', Object.keys(o)).has('B2/run.mac'));
+});
+test('a program inside the folder of another one', () => { const o = { 'src/Det.cc': det(1, 'Det'), 'src/Hit.cc': 'a', 'include/Det.hh': 'a', 'old/src/Det.cc': det(2, 'Det'), 'old/include/Det.hh': 'b' }, d = detectorsIn(code(o)); assert.deepEqual(d.dirs, ['', 'old']); assert.deepEqual([...d.filesOf('', Object.keys(o))].sort(), ['include/Det.hh', 'src/Det.cc', 'src/Hit.cc']); assert.deepEqual([...d.filesOf('old', Object.keys(o))].sort(), ['old/include/Det.hh', 'old/src/Det.cc', 'src/Hit.cc']); });
+test('one program in many folders stays whole', () => { assert.equal(detectorsIn(code({ 'geom/src/Det.cc': det(1), 'geom/include/Det.hh': '', 'physics/src/List.cc': 'a', 'actions/src/Run.cc': 'b' })), null); assert.equal(detectorsIn(code({ 'src/Det.cc': det(1), 'a/config.h': '1', 'b/config.h': '2' })), null); assert.equal(detectorsIn([]), null); });
