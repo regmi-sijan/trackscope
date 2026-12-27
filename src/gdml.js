@@ -17,9 +17,9 @@ export function evaluate(src, vars) {
     if (eat('(')) { const v = cmp(); need(')'); return v; }
     const k = t[i++]; if (k === undefined) throw new Error(`can't read "${s}"`);
     if (/^[\d.]/.test(k)) return Number(k);
-    if (eat('(')) { const a = []; if (!eat(')')) { do a.push(cmp()); while (eat(',')); need(')'); } if (!FN[k]) throw new Error(`unknown function ${k}`); return FN[k](...a); }
+    if (eat('(')) { const a = []; if (!eat(')')) { do a.push(cmp()); while (eat(',')); need(')'); } if (!Object.hasOwn(FN, k)) throw new Error(`unknown function ${k}`); return FN[k](...a); }
     if (eat('[')) { const a = []; do a.push(cmp()); while (eat(',')); need(']'); const m = vars['matrix:' + k]; if (!m) throw new Error(`unknown matrix ${k}`); return a.length === 1 ? m.v[a[0] - 1] : m.v[(a[0] - 1) * m.cols + a[1] - 1]; }
-    if (k in vars) return vars[k]; if (k in CONSTS) return CONSTS[k]; if (k in UNITS) return UNITS[k];
+    if (k in vars) return vars[k]; if (Object.hasOwn(CONSTS, k)) return CONSTS[k]; if (Object.hasOwn(UNITS, k)) return UNITS[k];
     throw new Error(`"${k}" is not defined`);
   };
   const v = cmp(); if (i < t.length) throw new Error(`can't read "${s}"`); return v;
@@ -27,7 +27,7 @@ export function evaluate(src, vars) {
 const strip = n => String(n).replace(/0x[0-9a-fA-F]{6,}(?=$|_)/, '');
 
 export function parseGDML(text, { parser, files = {} } = {}) {
-  const warnings = [], na = [], ents = {};
+  const warnings = [], na = [], dict = () => Object.create(null), ents = dict();
   // <!ENTITY name SYSTEM "file"> pulls in another file, which a browser will not do by itself
   for (const m of text.matchAll(/<!ENTITY\s+(\w+)\s+(?:SYSTEM\s+)?"([^"]*)"\s*>/g)) { const f = files[m[2]] ?? files[m[2].split('/').pop()]; if (/SYSTEM/.test(m[0])) { if (f === undefined) warnings.push(`This file includes "${m[2]}", which was not opened. Open it together with this file.`); ents[m[1]] = (f || '').replace(/<\?xml[^>]*\?>/, ''); } else ents[m[1]] = m[2]; }
   text = text.replace(/<!DOCTYPE[^>[]*(\[[\s\S]*?\])?\s*>/, '').replace(/&(\w+);/g, (q, k) => k in ents ? ents[k] : q);
@@ -35,8 +35,8 @@ export function parseGDML(text, { parser, files = {} } = {}) {
   const bad = doc.getElementsByTagName('parsererror')[0]; if (bad) { const l = bad.textContent.match(/line (\d+)/)?.[1]; throw new Error(`This GDML file is ${/<\/gdml/.test(text) ? 'damaged' : 'cut off'}${l ? ` at line ${l}` : ''}, so its geometry was not drawn.`); }
   const kids = (e, tag) => { const r = []; for (let c = e?.firstChild; c; c = c.nextSibling) if (c.nodeType === 1 && (!tag || c.nodeName === tag)) r.push(c); return r; };
   const root = doc.documentElement; if (!/^gdml/.test(root.nodeName)) throw new Error('This file has no <gdml> element.');
-  const vars = {}, pos = {}, rot = {}, scl = {}, solids = {}, mats = {}, vols = {}, borders = [];
-  const E = s => evaluate(s, vars), u = (e, k, d) => { const s = e.getAttribute(k); if (!s) return d; return s in UNITS ? UNITS[s] : E(s); };
+  const vars = dict(), pos = dict(), rot = dict(), scl = dict(), solids = dict(), mats = dict(), vols = dict();
+  const E = s => evaluate(s, vars), u = (e, k, d) => { const s = e.getAttribute(k); if (!s) return d; return Object.hasOwn(UNITS, s) ? UNITS[s] : E(s); };
   const num = (e, k, d = 0) => { const s = e.getAttribute(k); return s === null || s === '' ? d : E(s); };
   const vec = (e, d = 1, dv = 0) => { const q = u(e, 'unit', d); return ['x', 'y', 'z'].map(k => num(e, k, dv) * q); };
   const loops = (e, fn) => { // <loop for="i" to="n" step="1"> repeats its children

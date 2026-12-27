@@ -17,15 +17,15 @@ class Mesh {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); return g;
   }
 }
-const same = (a, b) => Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9 && Math.abs(a[2] - b[2]) < 1e-9;
+const TINY = 1e-13, same = (a, b) => Math.abs(a[0] - b[0]) < TINY && Math.abs(a[1] - b[1]) < TINY && Math.abs(a[2] - b[2]) < TINY;
 
 // Closed (r,z) outline swept in phi: covers tubes, cones, spheres, tori, polycones and polyhedra.
 function revolve(rz, sphi, dphi, n) {
-  const pts = rz.filter((q, i) => { const o = rz[(i + rz.length - 1) % rz.length]; return Math.hypot(q[0] - o[0], q[1] - o[1]) > 1e-9; });
+  const pts = rz.filter((q, i) => { const o = rz[(i + rz.length - 1) % rz.length]; return Math.hypot(q[0] - o[0], q[1] - o[1]) > TINY; });
   const full = dphi >= TAU - 1e-9, m = new Mesh(), at = (q, i) => { const f = sphi + (full && i === n ? 0 : i * dphi / n); return [q[0] * Math.cos(f), q[0] * Math.sin(f), q[1]]; };
   for (let i = 0; i < n; i++) for (let k = 0; k < pts.length; k++) {
     const a = pts[k], b = pts[(k + 1) % pts.length];
-    if (a[0] < 1e-12 && b[0] < 1e-12) continue;
+    if (a[0] < TINY && b[0] < TINY) continue;
     m.quad(at(a, i), at(a, i + 1), at(b, i + 1), at(b, i));
   }
   if (!full) { // triangulateShape always returns counter-clockwise triangles, so flip to face outwards
@@ -102,7 +102,11 @@ export const SOLID_TYPES = [...Object.keys(B), 'Boolean', 'MultiUnion', 'Displac
 const ev = new Evaluator(); ev.attributes = ['position', 'normal']; ev.useGroups = false;
 const OPS = { union: ADDITION, subtraction: SUBTRACTION, intersection: INTERSECTION };
 function brush(g) { const b = new Brush(g); b.updateMatrixWorld(); return b; }
-function csg(a, b, op) { const r = ev.evaluate(brush(a), brush(b), OPS[op]).geometry, g = new THREE.BufferGeometry(); g.setAttribute('position', r.attributes.position.clone()); return g; }
+// The libraries compare lengths with fixed limits that suit things a few units across. DNA models are 1e-6 mm and air showers 1e8 mm, so shapes are
+// brought to a common size first and back afterwards.
+const extent = g => { g.computeBoundingBox(); const b = g.boundingBox; return Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) || 1; }, usual = d => d > 0.5 && d < 1e6 ? 1 : 100 / d;
+function resized(gs, f) { const k = usual(extent(gs[0])); if (k === 1) return f(gs); const r = f(gs.map(g => g.clone().scale(k, k, k))); return r.scale(1 / k, 1 / k, 1 / k); }
+function csg(a, b, op) { return resized([a, b], ([p, q]) => { const r = ev.evaluate(brush(p), brush(q), OPS[op]).geometry, g = new THREE.BufferGeometry(); g.setAttribute('position', r.attributes.position.clone()); return g; }); }
 function flipIfMirror(g, m) { g.applyMatrix4(m); if (m.determinant() < 0) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i += 9) for (let k = 0; k < 3; k++) { const t = p[i + 3 + k]; p[i + 3 + k] = p[i + 6 + k]; p[i + 6 + k] = t; } g.attributes.position.needsUpdate = true; } return g; }
 function raw(s, n) {
   if (s.type === "Boolean") { if (!s.a || !s.b) throw new Error("part of its shape is NA"); const a = raw(s.a, n), b = flipIfMirror(raw(s.b, n), s.matrix); [a, b].forEach(g => g.computeVertexNormals()); return csg(a, b, s.op); }
@@ -111,9 +115,9 @@ function raw(s, n) {
   if (s.type === 'NA') throw new Error(s.why);
   if (!B[s.type]) throw new Error(`the shape ${s.type} is not supported`);
   for (const k in s) if (typeof s[k] === 'number' && !Number.isFinite(s[k])) throw new Error(`size "${k}" is NA`);
-  const g = B[s.type](s, n).geom(); if (!g.attributes.position.count) throw new Error('its size is zero'); if (Math.abs(meshVolume(g)) < 1e-18) throw new Error('its size is zero'); return g;
+  const g = B[s.type](s, n).geom(); if (!g.attributes.position.count) throw new Error('its size is zero'); if (Math.abs(meshVolume(g)) < 1e-12 * extent(g) ** 3 * 1e-3) throw new Error('its size is zero'); return g;
 }
-export function solidGeometry(s, n = 48) { return toCreasedNormals(raw(s, n), 0.5); }
+export function solidGeometry(s, n = 48) { return resized([raw(s, n)], ([g]) => toCreasedNormals(g, 0.5)); }
 export function meshVolume(g) { const p = g.attributes.position.array; let v = 0; for (let i = 0; i < p.length; i += 9) v += p[i] * (p[i + 4] * p[i + 8] - p[i + 5] * p[i + 7]) + p[i + 1] * (p[i + 5] * p[i + 6] - p[i + 3] * p[i + 8]) + p[i + 2] * (p[i + 3] * p[i + 7] - p[i + 4] * p[i + 6]); return v / 6; }
 
 // Rotation helper with CLHEP's order: rotateX, then rotateY, then rotateZ, each about the fixed axes.
@@ -135,7 +139,8 @@ export function flatten(root, limit = 300000) {
 // Outline edges. Boolean results have triangles that meet part-way along an edge, which EdgesGeometry would draw as
 // stray lines, so there edges are compared along whole lines and kept only where two differently facing surfaces meet.
 const isCut = s => s && (s.type === 'Boolean' || s.type === 'MultiUnion' || isCut(s.a));
-export function solidEdges(s, g, angle = 28) {
+export function solidEdges(s, g, angle = 28) { return resized([g], ([q]) => edgesOf(s, q, angle)); }
+function edgesOf(s, g, angle) {
   if (!isCut(s)) return new THREE.EdgesGeometry(g, angle);
   const p = g.attributes.position.array, cos = Math.cos(angle * Math.PI / 180), lines = new Map(); g.computeBoundingBox(); const q = g.boundingBox.getSize(V(0, 0, 0)).length() * 1e-3, r = (x, e) => Math.floor(x / e + 0.3717);
   for (let i = 0; i < p.length; i += 9) {

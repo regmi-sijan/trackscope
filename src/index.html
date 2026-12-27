@@ -5,7 +5,7 @@
 <title>TrackScope viewer</title>
 <meta name="claude:search" content="A 3D viewer for particle simulation data in the style of a protein structure viewer. Opens Geant4 geometry (GDML or C++ detector source) and tracks (ROOT, CSV, HepMC, step logs), shows every particle path coloured by energy, and lets you zoom, fly inside, cut volumes open, click steps for details, play events in time and save that playback as an MP4 video with a still, circling or zooming camera. Opens on a sample of photons crossing lead, copper and aluminium plates.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<!--font-->
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#17191b);--view:light-dark(#f6f6f4,#0e0f10);--ink:light-dark(#16191b,#eceeee);--mute:light-dark(#5a6266,#a3abae);--line:light-dark(#dcdfdf,#33383a);--soft:light-dark(#eef0ef,#24282a);--hot:light-dark(#007f8b,#4fd0da);--on:light-dark(#fff,#06262a);--warn:light-dark(#8a4b00,#f0b568);--na:light-dark(#00719a,#19d3ff)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -76,6 +76,7 @@ details{margin-top:8px;font-size:14px}summary{cursor:pointer;min-height:30px;col
 <div class="chk" id="nakey" hidden><i class="sw"></i>NA: energy not in the file</div>
 <div class="keys" id="legend"></div>
 <div class="row"><label for="evsel">Event</label><button class="btn" id="evprev" aria-label="Previous event">&lsaquo;</button><select id="evsel"></select><button class="btn" id="evnext" aria-label="Next event">&rsaquo;</button></div>
+<div class="row" id="evgorow" hidden><label for="evgo">Go to event</label><input id="evgo" type="number" step="1" placeholder="Event number"></div>
 <div class="row"><label for="emin">Hide below</label><input id="emin" type="number" min="0" step="any" value="0"><span>keV</span></div>
 <div class="row"><label for="width">Line width</label><input id="width" type="range" min="0.5" max="6" step="0.5" value="2"></div>
 <label class="chk"><input type="checkbox" id="dots" checked>Mark interactions</label>
@@ -92,7 +93,7 @@ details{margin-top:8px;font-size:14px}summary{cursor:pointer;min-height:30px;col
 </section>
 <section><h2>Moving around</h2>
 <p>Drag to turn, scroll to zoom to the pointer, right-drag to slide. Double-click anything to centre it. <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> fly through the scene, <kbd>Q</kbd> <kbd>E</kbd> go down and up, <kbd>F</kbd> shows everything.</p>
-<details><summary>Which files can I open?</summary><p>Geometry: GDML, or the .cc and .hh files of your DetectorConstruction. Tracks: ROOT ntuples, CSV, HepMC 2 and 3, and logs printed with /tracking/verbose 1. Macros (.mac) add the particle source. Files stay on this device. Values a file does not have are shown as NA, never filled in.</p></details>
+<details><summary>Which files can I open?</summary><p>Geometry: GDML, or the .cc and .hh files of your DetectorConstruction. Tracks: ROOT trees and ntuples, CSV and other tables in text, HepMC 2 and 3, HEPEVT, LHE, and logs printed with /tracking/verbose 1. Macros (.mac) add the particle source. Packed files (.gz, .zip) open as they are, and you can drop a whole folder. Files stay on this device. Values a file does not have are shown as NA, never filled in.</p></details>
 </section>
 </aside>
 <!--h264-->

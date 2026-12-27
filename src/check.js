@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { solidGeometry } from './solids.js';
 export function inside(tri, p) {
   const d0 = 0.5377, d1 = 0.1834, d2 = 0.8229; let c = 0;
-  for (let i = 0; i < tri.length; i += 9) { const ax = tri[i], ay = tri[i + 1], az = tri[i + 2], ex = tri[i + 3] - ax, ey = tri[i + 4] - ay, ez = tri[i + 5] - az, fx = tri[i + 6] - ax, fy = tri[i + 7] - ay, fz = tri[i + 8] - az, hx = d1 * fz - d2 * fy, hy = d2 * fx - d0 * fz, hz = d0 * fy - d1 * fx, det = ex * hx + ey * hy + ez * hz; if (Math.abs(det) < 1e-14) continue; const sx = p.x - ax, sy = p.y - ay, sz = p.z - az, u = (sx * hx + sy * hy + sz * hz) / det; if (u < 0 || u > 1) continue; const qx = sy * ez - sz * ey, qy = sz * ex - sx * ez, qz = sx * ey - sy * ex, v = (d0 * qx + d1 * qy + d2 * qz) / det; if (v < 0 || u + v > 1) continue; if ((fx * qx + fy * qy + fz * qz) / det > 0) c++; }
+  for (let i = 0; i < tri.length; i += 9) { const ax = tri[i], ay = tri[i + 1], az = tri[i + 2], ex = tri[i + 3] - ax, ey = tri[i + 4] - ay, ez = tri[i + 5] - az, fx = tri[i + 6] - ax, fy = tri[i + 7] - ay, fz = tri[i + 8] - az, hx = d1 * fz - d2 * fy, hy = d2 * fx - d0 * fz, hz = d0 * fy - d1 * fx, det = ex * hx + ey * hy + ez * hz; if (Math.abs(det) < 1e-30) continue; const sx = p.x - ax, sy = p.y - ay, sz = p.z - az, u = (sx * hx + sy * hy + sz * hz) / det; if (u < 0 || u > 1) continue; const qx = sy * ez - sz * ey, qy = sz * ex - sx * ez, qz = sx * ey - sy * ex, v = (d0 * qx + d1 * qy + d2 * qz) / det; if (v < 0 || u + v > 1) continue; if ((fx * qx + fy * qy + fz * qz) / det > 0) c++; }
   return (c & 1) === 1;
 }
 export function missingPositions(root) {
